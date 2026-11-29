@@ -2,7 +2,7 @@
 
 **Người thực hiện:** Nguyễn Lê Đức Nhật — `24120403`  
 **Môi trường:** Ubuntu 22.04 LTS Server trên **VMware Workstation/Player** + Terminal **PowerShell trên Windows** (để kiểm thử SSH/Fail2ban từ máy ngoài)  
-**Thư mục đích lưu ảnh:** `docs/report/screenshots/` (trên nhánh `docs/report`)
+**Thư mục đích lưu ảnh:** [`docs/report/screenshots/`](screenshots/README.md) (trên nhánh `report`, gắn link trực tiếp trong [`docs/report/report.md`](report.md))
 
 ---
 
@@ -21,19 +21,21 @@
 ## Bước 0: Chuẩn bị trước khi chụp
 
 1. Bật máy ảo Ubuntu trên VMware (máy thực hành cá nhân `NhatNguyen-US` với tài khoản `nguyennhat`, hoặc máy chủ chung `todo-primary` nếu đã tích hợp — khi chụp trên `todo-primary` chỉ cần thay `nguyennhat` và `<IP_VM_UBUNTU>` tương ứng) và đăng nhập trực tiếp trên **VMware Console**. Giữ cửa sổ console này luôn mở để phòng trường hợp SSH từ Windows bị Fail2ban chặn ở Ảnh 12.
-2. Trên Ubuntu, các file cấu hình và dữ liệu Lynis/Auditd nằm trên nhánh `feat/security-hardening` tại `~/projects/taskops`. Trên Windows (`F:\TaskOps`), nhánh `docs/report` là nơi bạn chép 5 ảnh `.png` vào `docs/report/screenshots/`.
+2. Nhánh `report` hiện đã hợp nhất sẵn cả `security/`, `docs/evidence/G01–G03/` và `docs/report/screenshots/`. Do đó cả Ubuntu (`~/projects/taskops`) và Windows (`F:\TaskOps`) đều có thể làm việc trực tiếp trên nhánh `report` (nếu Ubuntu chưa kéo `report`, các file cấu hình và dữ liệu Lynis/Auditd vẫn có trên `feat/security-hardening`).
 3. Trên Windows, dùng tổ hợp phím **`Win + Shift + S`** (Snipping Tool) để khoanh chụp gọn phần cửa sổ terminal có lệnh + kết quả.
 4. Chạy lệnh kiểm tra nhanh nhánh Git, IP hiện tại và dịch vụ:
 
 **[Ubuntu — VMware Console]**
 ```bash
 cd ~/projects/taskops
-git checkout feat/security-hardening
+git fetch origin
+git checkout report
+git pull origin report
 ip -br addr
 systemctl is-active ssh fail2ban auditd
 ```
 
-> **Lưu ý bảo mật:** Tuyệt đối **không** chụp nội dung file khóa riêng (`~/.ssh/taskops_lab_ed25519`) hoặc nội dung `/etc/shadow`. Các lệnh bên dưới đều an toàn để chụp nguyên màn hình.
+> **Lưu ý bảo mật:** Tuyệt đối **không** chụp nội dung file khóa riêng (`%USERPROFILE%\.ssh\taskops_lab_ed25519` trên Windows hoặc các khóa riêng trong `~/.ssh/` trên Ubuntu) hay nội dung `/etc/shadow`. Các lệnh bên dưới đều an toàn để chụp nguyên màn hình.
 
 ---
 
@@ -55,8 +57,8 @@ sudo ufw status numbered
   - `Status: active`
   - `Logging: on (low)`
   - `Default: deny (incoming), allow (outgoing), disabled (routed)`
-  - Chỉ có các luật cho phép vào trên cổng `22/tcp`, `80/tcp`, `443/tcp` (cả IPv4 và IPv6, khớp với `docs/evidence/G01/ufw-status-verbose.txt` và `ufw-status-numbered.txt`).
-- *(Tùy chọn)* Bạn cũng có thể chạy `bash -n security/setup-ufw.sh && shellcheck security/setup-ufw.sh` ngay phía dưới nếu muốn thể hiện script cấu hình sạch lỗi.
+  - Chỉ có các luật cho phép vào trên cổng `22/tcp`, `80/tcp`, `443/tcp` (cả IPv4 và IPv6, khớp với `docs/evidence/G01/ufw-status-verbose.txt` và `docs/evidence/G01/ufw-status-numbered.txt`).
+- *(Tùy chọn)* Bạn cũng có thể chạy `bash -n security/setup-ufw.sh && shellcheck security/setup-ufw.sh` (tại thư mục gốc repo `~/projects/taskops`) ngay phía dưới nếu muốn thể hiện script cấu hình sạch lỗi.
 
 ---
 
@@ -115,7 +117,7 @@ sudo grep -E 'Ban|Unban' /var/log/fail2ban.log | tail -n 10
   - `Currently banned: 1`
   - `Banned IP list:` chứa IP máy Windows (ví dụ `192.168.71.1`)
   - Dòng log `NOTICE  [sshd] Ban <IP_Windows>` trong `/var/log/fail2ban.log`.
-- *(Mẹo kiểm chứng thêm)* Khi đang bị ban, bạn có thể thử chạy nhanh `ssh -o ConnectTimeout=3 -i "$env:USERPROFILE\.ssh\taskops_lab_ed25519" nguyennhat@<IP_VM_UBUNTU>` từ PowerShell để thấy kết nối bị chặn thực sự ở tầng mạng (timeout/refused), đồng thời đối chiếu thêm với bằng chứng lịch sử đã lưu tại `docs/evidence/G02/fail2ban-sshd-ban.txt` và `fail2ban-ban-events.txt`.
+- *(Mẹo kiểm chứng thêm)* Khi đang bị ban, bạn có thể thử chạy nhanh `ssh -o ConnectTimeout=3 -i "$env:USERPROFILE\.ssh\taskops_lab_ed25519" nguyennhat@<IP_VM_UBUNTU>` từ PowerShell để thấy kết nối bị chặn thực sự ở tầng mạng (timeout/refused), đồng thời đối chiếu thêm với bằng chứng lịch sử đã lưu tại `docs/evidence/G02/fail2ban-sshd-ban.txt` và `docs/evidence/G02/fail2ban-ban-events.txt`.
 
 **3) Gỡ ban ngay sau khi chụp xong** (thay `<IP_WINDOWS>` bằng IP vừa hiện trong `Banned IP list`):
 ```bash
@@ -132,6 +134,7 @@ Sau đó từ Windows chạy lại lệnh SSH bằng khóa ở Ảnh 11 để ch
 - **Thực hiện trên:** `[Ubuntu — VMware Console]`
 
 ```bash
+cd ~/projects/taskops
 clear
 sudo auditctl -l
 cat /etc/passwd > /dev/null
@@ -152,11 +155,11 @@ cat docs/evidence/G03/audit-after-reboot.txt
 ### Ảnh 14 — Lynis trước/sau & 3 mục khắc phục (`14-lynis-before-after-score.png`)
 
 - **Lưu vào:** `docs/report/screenshots/14-lynis-before-after-score.png`
-- **Thực hiện trên:** `[Ubuntu — VMware Console]` (đứng trong repo đang chứa thư mục `security/lynis/`, tức nhánh `feat/security-hardening`).
+- **Thực hiện trên:** `[Ubuntu — VMware Console]` (đứng trong repo `~/projects/taskops` đang chứa thư mục `security/lynis/` trên nhánh `report`).
 
 ```bash
 cd ~/projects/taskops
-git checkout feat/security-hardening
+git checkout report
 clear
 echo "=== DIEM LYNIS TRUOC VA SAU ==="
 grep -H -E '^(lynis_version|hardening_index)=' security/lynis/before/lynis-report.dat security/lynis/after/lynis-report.dat
@@ -168,7 +171,7 @@ grep -E '^(warning|suggestion)\[\]=(FIRE-4512|ACCT-9630)' security/lynis/after/l
 grep -E '^suggestion\[\]=SSH-7408.*(MaxAuthTries|LogLevel)' security/lynis/after/lynis-report.dat || echo "SSH-7408 (MaxAuthTries, LogLevel): Da khac phuc (khong con de xuat)"
 ```
 
-- **Những dòng bắt buộc phải thấy rõ trong ảnh** (đã kiểm chứng khớp với file thật trong `feat/security-hardening`):
+- **Những dòng bắt buộc phải thấy rõ trong ảnh** (đã kiểm chứng khớp với file thật trong nhánh `report` / `feat/security-hardening`):
   - `lynis_version=3.0.7`
   - `security/lynis/before/lynis-report.dat:hardening_index=60`
   - `security/lynis/after/lynis-report.dat:hardening_index=63`
@@ -181,7 +184,7 @@ grep -E '^suggestion\[\]=SSH-7408.*(MaxAuthTries|LogLevel)' security/lynis/after
 
 ---
 
-## Bước cuối: Lưu ảnh vào repo và đẩy lên nhánh `docs/report`
+## Bước cuối: Lưu ảnh vào repo và đẩy lên nhánh `report`
 
 Sau khi chụp xong 5 file ảnh và chép vào thư mục `docs/report/screenshots/` trên máy Windows (`F:\TaskOps\docs\report\screenshots\`):
 
@@ -195,13 +198,13 @@ Sau khi chụp xong 5 file ảnh và chép vào thư mục `docs/report/screensh
 2. Chạy trên PowerShell tại `F:\TaskOps` để đẩy lên GitHub:
 ```powershell
 git fetch origin
-git checkout docs/report
-git pull origin docs/report
+git checkout report
+git pull origin report
 git add docs/report/screenshots/10-ufw-status-verbose.png `
         docs/report/screenshots/11-sshd-effective-config-keyauth.png `
         docs/report/screenshots/12-fail2ban-live-ban.png `
         docs/report/screenshots/13-auditd-rules-and-ausearch.png `
         docs/report/screenshots/14-lynis-before-after-score.png
 git commit -m "docs(evidence): add Group G security screenshots"
-git push origin docs/report
+git push origin report
 ```
