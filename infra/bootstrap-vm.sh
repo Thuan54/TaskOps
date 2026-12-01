@@ -19,11 +19,13 @@ readonly LOG_FILE="/var/log/taskops-bootstrap.log"
 DEFAULT_MODE="vm1"
 DEFAULT_DISK="/dev/sdb"
 DEFAULT_MOUNT_POINT="/srv/backup"
-DEFAULT_USERS=("van" "vinh" "thuan" "nhat" "thi")
+DEFAULT_USERS=("infra" "appweb" "secops" "scheduler" "ops")
 
 TARGET_MODE=""
 TARGET_DISK=""
 TARGET_HOSTNAME=""
+INFRA_PUBKEY=""
+ALLOW_MULTIPASS_SSH=false
 DRY_RUN=false
 NON_INTERACTIVE=false
 
@@ -130,6 +132,15 @@ ${C_BOLD}OPTIONS${C_RESET}
     -n, --hostname <hostname>
         Explicit hostname to assign. Defaults to 'todo-primary' or 'todo-backup'.
 
+    --infra-pubkey <ssh_public_key>
+        Optional SSH public key to authorize exclusively for the 'infra' user.
+
+    --allow-multipass-ssh
+        Keep SSH (port 22) reachable from the Multipass host gateway in UFW.
+
+    Environment:
+        TASKOPS_USER_PASSWORD  Initial password for team accounts (optional; prompts if interactive, locks password if unset in -y mode).
+
     -y, --non-interactive
         Run automatically without prompting for confirmation.
 
@@ -212,20 +223,25 @@ configure_hostname() {
 create_team_accounts() {
     log_info "Setting up 5 team accounts on the system (Task A04)..."
 
+    local user_password="${TASKOPS_USER_PASSWORD:-}"
+    if [ -z "${user_password}" ] && [ "${NON_INTERACTIVE}" = false ] && [ "${DRY_RUN}" = false ] && [ -t 0 ]; then
+        read -r -s -p "Initial password for team accounts (leave empty to lock password): " user_password
+        printf '\n'
+    fi
+
     for username in "${DEFAULT_USERS[@]}"; do
         if id "${username}" &>/dev/null; then
-            log_info "User '${username}' already exists. Ensuring membership in sudo group."
-            if [ "${DRY_RUN}" = false ]; then
-                usermod -aG sudo "${username}"
-            fi
+            log_info "User '${username}' already exists."
         else
             log_info "Creating user '${username}' with home directory and /bin/bash shell..."
             if [ "${DRY_RUN}" = false ]; then
                 useradd -m -s /bin/bash "${username}"
-                usermod -aG sudo "${username}"
 
-                # Set default temporary password
-                echo "${username}:TaskOps@2026" | chpasswd
+                if [ -n "${user_password}" ]; then
+                    printf '%s:%s\n' "${username}" "${user_password}" | chpasswd
+                else
+                    passwd -l "${username}" >/dev/null
+                fi
 
                 # Prepare .ssh directory
                 local user_ssh="/home/${username}/.ssh"
@@ -239,7 +255,72 @@ create_team_accounts() {
             fi
             log_success "User '${username}' created successfully."
         fi
+
+        # Least-privilege RBAC: only infra gets full sudo; other roles use /etc/sudoers.d/taskops-roles
+        if [ "${DRY_RUN}" = false ]; then
+            if [ "${username}" = "infra" ]; then
+                usermod -aG sudo "${username}"
+            else
+                gpasswd -d "${username}" sudo &>/dev/null || true
+            fi
+        fi
     done
+
+    # Authorize SSH public key only for 'infra' (other team members add their own keys later)
+    if [ "${DRY_RUN}" = false ]; then
+        local infra_auth="/home/infra/.ssh/authorized_keys"
+        if [ -n "${INFRA_PUBKEY}" ]; then
+            if ! grep -qxF "${INFRA_PUBKEY}" "${infra_auth}" 2>/dev/null; then
+                printf '%s\n' "${INFRA_PUBKEY}" >> "${infra_auth}"
+                log_success "Authorized provided SSH public key for 'infra'."
+            fi
+        elif [ -f /home/ubuntu/.ssh/authorized_keys ] && [ ! -s "${infra_auth}" ]; then
+            cp /home/ubuntu/.ssh/authorized_keys "${infra_auth}"
+            log_info "Copied /home/ubuntu/.ssh/authorized_keys to 'infra' for initial access."
+        fi
+        chown infra:infra "${infra_auth}"
+        chmod 600 "${infra_auth}"
+
+        # Shared read-only-for-others repo directory (only infra writes/pulls from Git)
+        install -d -o infra -g root -m 0755 /srv/taskops-repo
+        log_success "Prepared /srv/taskops-repo (owner infra:root, mode 0755)."
+    fi
+
+    # Install role-based sudoers rules if available in repo
+    local repo_sudoers
+    repo_sudoers="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/security/sudoers/taskops-roles"
+    if [ "${DRY_RUN}" = false ] && [ -f "${repo_sudoers}" ]; then
+        install -o root -g root -m 0440 "${repo_sudoers}" /etc/sudoers.d/taskops-roles
+        log_success "Installed RBAC sudoers rules at /etc/sudoers.d/taskops-roles"
+    fi
+
+    # Dedicated non-sudo account for receiving rsync backups on VM2 (INTERFACE.md)
+    if ! id "backup_user" &>/dev/null; then
+        log_info "Creating dedicated non-sudo account 'backup_user' for rsync backup receiving..."
+        if [ "${DRY_RUN}" = false ]; then
+            useradd -m -s /bin/bash "backup_user"
+            if [ -n "${user_password}" ]; then
+                printf '%s:%s\n' "backup_user" "${user_password}" | chpasswd
+            else
+                passwd -l "backup_user" >/dev/null
+            fi
+            mkdir -p /home/backup_user/.ssh
+            chmod 700 /home/backup_user/.ssh
+            touch /home/backup_user/.ssh/authorized_keys
+            chmod 600 /home/backup_user/.ssh/authorized_keys
+            chown -R backup_user:backup_user /home/backup_user/.ssh
+        fi
+        log_success "Dedicated non-sudo 'backup_user' created."
+    fi
+
+    # Unprivileged system service user for Backend API (Task H01)
+    if ! id "taskops" &>/dev/null; then
+        log_info "Creating unprivileged system service account 'taskops' (/usr/sbin/nologin)..."
+        if [ "${DRY_RUN}" = false ]; then
+            useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin taskops
+        fi
+        log_success "System user 'taskops' created."
+    fi
 }
 
 # ------------------------------------------------------------------------------
@@ -257,6 +338,12 @@ setup_secondary_storage() {
     fi
 
     if [ ! -b "${raw_disk}" ]; then
+        if [ "${TARGET_MODE}" = "vm2" ]; then
+            log_info "Setting up VM2 rsync incoming target at ${mount_dir}/incoming (root disk fallback)..."
+            mkdir -p "${mount_dir}/incoming"
+            chown -R backup_user:backup_user "${mount_dir}/incoming" 2>/dev/null || true
+            chmod 775 "${mount_dir}/incoming"
+        fi
         log_warn "Block device '${raw_disk}' not found. Please ensure 10GB disk is added in VMware settings."
         log_warn "Skipping disk partitioning for now. You can re-run with: sudo ./${SCRIPT_NAME} --disk <path>"
         return 0
@@ -323,6 +410,7 @@ setup_secondary_storage() {
     if [ "${TARGET_MODE}" = "vm2" ]; then
         log_info "Setting up VM2 rsync incoming target: ${mount_dir}/incoming..."
         mkdir -p "${mount_dir}/incoming"
+        chown -R backup_user:backup_user "${mount_dir}/incoming" 2>/dev/null || true
         chmod 775 "${mount_dir}/incoming"
     fi
 
@@ -408,6 +496,7 @@ install_infra_packages() {
 
     # Prepare project environment directory for secrets (Task H01 preparation)
     mkdir -p /etc/taskops
+    chown root:taskops /etc/taskops 2>/dev/null || true
     chmod 750 /etc/taskops
 
     log_success "PostgreSQL, UFW, Fail2ban, Auditd, and Lynis successfully installed and enabled."
@@ -501,8 +590,23 @@ setup_tailscale_and_ssh_hardening() {
     ufw default deny incoming
     ufw default allow outgoing
 
-    # Allow SSH strictly via Tailscale interface tailscale0
-    ufw allow in on tailscale0 to any port 22 proto tcp comment 'Allow SSH strictly via Tailscale VPN'
+    # Allow SSH strictly via Tailscale interface tailscale0 (only lock out non-Tailscale SSH if Tailscale is connected)
+    if [ -n "$(tailscale ip -4 2>/dev/null || true)" ]; then
+        ufw allow in on tailscale0 to any port 22 proto tcp comment 'Allow SSH strictly via Tailscale VPN'
+    else
+        log_warn "Tailscale is not logged in yet; keeping port 22 open temporarily so you don't get locked out."
+        ufw allow 22/tcp comment 'Temporary SSH until Tailscale login'
+    fi
+
+    if [ "${ALLOW_MULTIPASS_SSH}" = true ]; then
+        local mp_gw
+        mp_gw="$(ip route show default | awk 'NR==1 {print $3}')"
+        if [ -n "${mp_gw}" ]; then
+            ufw allow from "${mp_gw}" to any port 22 proto tcp comment 'Allow Multipass host management SSH'
+        else
+            ufw allow 22/tcp comment 'Allow Multipass management SSH'
+        fi
+    fi
 
     # Allow Web traffic for Nginx (ports 80 & 443) on VM1
     ufw allow 80/tcp comment 'Allow HTTP for Nginx'
@@ -541,6 +645,16 @@ setup_inter_vm_ssh_key() {
         log_info "SSH keypair already exists at ${key_file}."
     fi
 
+    # Synchronize keypair to /root/.ssh/ so systemd taskops-backup.service (User=root) can rsync directly
+    if [ "${user_home}" != "/root" ]; then
+        mkdir -p /root/.ssh
+        chmod 700 /root/.ssh
+        cp -f "${key_file}" /root/.ssh/id_ed25519_taskops
+        cp -f "${key_file}.pub" /root/.ssh/id_ed25519_taskops.pub
+        chmod 600 /root/.ssh/id_ed25519_taskops
+        chmod 644 /root/.ssh/id_ed25519_taskops.pub
+    fi
+
     cat << EOF
 
 ${C_CYAN}----------------------------------------------------------------------${C_RESET}
@@ -548,8 +662,8 @@ ${C_BOLD}[Action Required for Task A08]${C_RESET}
 Public Key for VM-to-VM synchronization:
 ${C_GREEN}$(cat "${key_file}.pub" 2>/dev/null || true)${C_RESET}
 
-To authorize VM1 to access VM2 without password, run on VM1:
-    ${C_YELLOW}ssh-copy-id -i ${key_file}.pub <user>@todo-backup${C_RESET}
+To authorize VM1 to push backups to VM2 (least-privilege 'backup_user'), run on VM1:
+    ${C_YELLOW}ssh-copy-id -i ${key_file}.pub backup_user@todo-backup${C_RESET}
 ${C_CYAN}----------------------------------------------------------------------${C_RESET}
 EOF
 }
@@ -604,6 +718,14 @@ parse_arguments() {
             -n|--hostname)
                 TARGET_HOSTNAME="${2:-}"
                 shift 2
+                ;;
+            --infra-pubkey)
+                INFRA_PUBKEY="${2:-}"
+                shift 2
+                ;;
+            --allow-multipass-ssh)
+                ALLOW_MULTIPASS_SSH=true
+                shift
                 ;;
             -y|--non-interactive)
                 NON_INTERACTIVE=true
