@@ -51,11 +51,11 @@ if ! declare -F die >/dev/null; then
 fi
 
 # Cấu hình mặc định
-WEB_ROOT_DEFAULT="/var/www/taskops"
+WEB_ROOT_DEFAULT="/var/www/taskops-app"
 # shellcheck disable=SC2034
 APP_DIR_DEFAULT="/opt/taskops"
-NGINX_CONF_AVAILABLE="/etc/nginx/sites-available/taskops"
-NGINX_CONF_ENABLED="/etc/nginx/sites-enabled/taskops"
+NGINX_CONF_AVAILABLE="/etc/nginx/sites-available/taskops.local.conf"
+NGINX_CONF_ENABLED="/etc/nginx/sites-enabled/taskops.local.conf"
 BACKUP_SNAPSHOT_DIR="/var/backups/taskops-deploy"
 DEFAULT_VERIFY_URL="http://127.0.0.1"
 
@@ -189,9 +189,11 @@ perform_rollback() {
     fi
 
     # 2. Khôi phục cấu hình Nginx
-    if [[ -f "$snapshot_path/nginx/taskops" ]]; then
+    local nginx_base
+    nginx_base="$(basename "$NGINX_CONF_AVAILABLE")"
+    if [[ -f "$snapshot_path/nginx/$nginx_base" ]]; then
         log INFO "Đang khôi phục cấu hình Nginx..."
-        cp -a "$snapshot_path/nginx/taskops" "$NGINX_CONF_AVAILABLE"
+        cp -a "$snapshot_path/nginx/$nginx_base" "$NGINX_CONF_AVAILABLE"
         ln -sf "$NGINX_CONF_AVAILABLE" "$NGINX_CONF_ENABLED" 2>/dev/null || true
     fi
 

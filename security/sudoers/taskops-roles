@@ -1,0 +1,32 @@
+# Role-based least-privilege sudoers rules for TaskOps
+# Install to /etc/sudoers.d/taskops-roles with mode 0440 (root:root)
+#
+# Full sudo (group sudo):
+#   infra   - VM infrastructure, storage, networking, initial provisioning (A01-A10)
+
+# secops: Security hardening: UFW, SSH, Fail2ban, Auditd, Lynis (G01-G03)
+secops ALL=(root) NOPASSWD: /usr/sbin/ufw, /usr/sbin/ufw *
+secops ALL=(root) NOPASSWD: /usr/bin/fail2ban-client, /usr/bin/fail2ban-client *
+secops ALL=(root) NOPASSWD: /sbin/augenrules, /sbin/augenrules *, /usr/sbin/augenrules, /usr/sbin/augenrules *
+secops ALL=(root) NOPASSWD: /sbin/auditctl, /sbin/auditctl *, /usr/sbin/auditctl, /usr/sbin/auditctl *
+secops ALL=(root) NOPASSWD: /sbin/ausearch, /sbin/ausearch *, /usr/sbin/ausearch, /usr/sbin/ausearch *
+secops ALL=(root) NOPASSWD: /usr/sbin/lynis, /usr/sbin/lynis *
+secops ALL=(root) NOPASSWD: /usr/sbin/sshd -t
+secops ALL=(root) NOPASSWD: /bin/systemctl reload ssh, /bin/systemctl status ssh, /bin/systemctl enable --now fail2ban, /bin/systemctl restart fail2ban, /bin/systemctl status fail2ban, /bin/systemctl restart auditd, /bin/systemctl status auditd
+
+# appweb: Web (Nginx/TLS), App (Node.js/systemd), DB (PostgreSQL), Status/Logrotate (B, C, D, E, H, F5)
+appweb ALL=(root) NOPASSWD: /usr/sbin/nginx -t, /bin/systemctl reload nginx, /bin/systemctl restart nginx, /bin/systemctl status nginx
+appweb ALL=(root) NOPASSWD: /bin/systemctl restart taskops.service, /bin/systemctl start taskops.service, /bin/systemctl stop taskops.service, /bin/systemctl status taskops.service
+appweb ALL=(root) NOPASSWD: /bin/systemctl start taskops-status.service, /bin/systemctl status taskops-status.service
+appweb ALL=(root) NOPASSWD: /opt/taskops-toolkit/bin/logrotate.sh
+appweb ALL=(postgres) NOPASSWD: /usr/bin/psql
+
+# scheduler: Toolkit Core & Backup Timer (F01-F05, F15)
+scheduler ALL=(root) NOPASSWD: /opt/taskops-toolkit/toolkit.sh *
+scheduler ALL=(root) NOPASSWD: /bin/systemctl start taskops-backup.service, /bin/systemctl status taskops-backup.service
+
+# ops: Auto Deploy, Backup, Restore, Healthcheck & Alerting (F06-F13)
+ops ALL=(root) NOPASSWD: /opt/taskops-toolkit/toolkit.sh *
+ops ALL=(root) NOPASSWD: /opt/taskops-toolkit/bin/deploy.sh *, /opt/taskops-toolkit/bin/backup.sh *, /opt/taskops-toolkit/bin/restore.sh *, /opt/taskops-toolkit/bin/healthcheck.sh *
+ops ALL=(root) NOPASSWD: /bin/systemctl start taskops-health.service, /bin/systemctl status taskops-health.service
+

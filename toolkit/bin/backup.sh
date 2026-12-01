@@ -38,7 +38,7 @@ fi
 # ===== CẤU HÌNH ĐỒNG BỘ VM2 (F10) =====
 : "${REMOTE_BACKUP_HOST:=todo-backup}"
 : "${REMOTE_BACKUP_DIR:=/srv/backup/incoming/}"
-: "${REMOTE_BACKUP_USER:=ubuntu}"
+: "${REMOTE_BACKUP_USER:=backup_user}"
 : "${SSH_KEY:=/root/.ssh/id_ed25519_taskops}"
 : "${SYNC_ENABLED:=1}"
 

@@ -1,5 +1,4 @@
 \set ON_ERROR_STOP on
-\getenv app_password TASKOPS_APP_PASSWORD
 
 SELECT format('CREATE ROLE taskops_app LOGIN PASSWORD %L', :'app_password')
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'taskops_app')

@@ -72,8 +72,8 @@ else
     record_result "A03" "UFW firewall installed" "FAIL" "ufw not found"
 fi
 
-# A04: 5 Team Accounts
-accounts=("student1" "student2" "student3" "student4" "student5")
+# A04: 5 Team Accounts (RBAC least-privilege)
+accounts=("infra" "appweb" "secops" "scheduler" "ops")
 acc_found=0
 for u in "${accounts[@]}"; do
     if id "${u}" &>/dev/null; then
@@ -81,17 +81,10 @@ for u in "${accounts[@]}"; do
     fi
 done
 
-if [ "${acc_found}" -ge 5 ]; then
-    record_result "A04" "Team user accounts created with sudo" "PASS" "Found ${acc_found} accounts"
+if [ "${acc_found}" -ge 5 ] && id -nG infra 2>/dev/null | grep -qw sudo; then
+    record_result "A04" "5 Team accounts & least-privilege RBAC configured" "PASS" "Found ${acc_found}/5 accounts (infra has sudo)"
 else
-    # Check if custom usernames exist
-    custom_users="$(getent group sudo | awk -F: '{print $4}' | tr ',' ' ')"
-    custom_count="$(echo "${custom_users}" | wc -w)"
-    if [ "${custom_count}" -ge 5 ]; then
-        record_result "A04" "5 Team user accounts created with sudo" "PASS" "Sudo members: ${custom_users}"
-    else
-        record_result "A04" "5 Team user accounts" "FAIL" "Found ${custom_count}/5 sudo accounts"
-    fi
+    record_result "A04" "5 Team user accounts" "FAIL" "Found ${acc_found}/5 accounts"
 fi
 
 # A05: Secondary 10GB Disk & fstab at /srv/backup
@@ -139,6 +132,9 @@ fi
 target_user="${SUDO_USER:-${USER}}"
 target_home="$(eval echo "~${target_user}")"
 key_file="${target_home}/.ssh/id_ed25519_taskops"
+if [ ! -f "${key_file}" ] && [ -f "/root/.ssh/id_ed25519_taskops" ]; then
+    key_file="/root/.ssh/id_ed25519_taskops"
+fi
 
 if [ -f "${key_file}" ]; then
     record_result "A08" "Inter-VM Ed25519 SSH Keypair generated" "PASS" "Key exists at ${key_file}"

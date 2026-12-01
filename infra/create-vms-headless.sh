@@ -59,9 +59,32 @@ provision_with_multipass() {
         multipass transfer "${VERIFY_SCRIPT}" "${vm_name}:/home/ubuntu/verify-group-a.sh"
     done
 
+    local host_pubkey=""
+    local key_candidate
+    for key_candidate in "${HOME}/.ssh/id_ed25519.pub" "${HOME}/.ssh/id_rsa.pub" "${HOME}"/.ssh/id_*.pub; do
+        if [ -f "${key_candidate}" ]; then
+            host_pubkey="$(head -n 1 "${key_candidate}")"
+            break
+        fi
+    done
+
+    if [ -n "${host_pubkey}" ]; then
+        log_info "Tìm thấy SSH public key trên máy thật; sẽ tự động cấp cho tài khoản 'infra'."
+    else
+        log_warn "Không tìm thấy ~/.ssh/id_*.pub trên máy thật; 'infra' sẽ dùng authorized_keys mặc định."
+    fi
+
+    local user_password="${TASKOPS_USER_PASSWORD:-}"
+    if [ -z "${user_password}" ] && [ -t 0 ]; then
+        read -r -s -p "Nhập mật khẩu khởi tạo cho các tài khoản nhóm (Enter để khóa đăng nhập mật khẩu): " user_password
+        printf '\n'
+    fi
+
     log_info "Đang tạo ổ đĩa khối 10GB (/dev/loop10) và chạy bootstrap cho 'todo-primary'..."
     # shellcheck disable=SC2016
-    multipass exec todo-primary -- sudo bash -c '
+    multipass exec todo-primary -- sudo bash -s -- "${host_pubkey}" "${user_password}" <<'EOF'
+        HOST_PUBKEY="${1:-}"
+        export TASKOPS_USER_PASSWORD="${2:-}"
         if [ ! -f /var/lib/backup-disk-10g.img ]; then
             fallocate -l 10G /var/lib/backup-disk-10g.img
         fi
@@ -70,11 +93,38 @@ provision_with_multipass() {
             LOOP_DEV=$(losetup -fP --show /var/lib/backup-disk-10g.img)
         fi
         echo "Using loop block device: ${LOOP_DEV}"
-        bash /home/ubuntu/bootstrap-vm.sh --mode vm1 --disk "${LOOP_DEV}"
-    '
+        if [ -n "${HOST_PUBKEY}" ]; then
+            bash /home/ubuntu/bootstrap-vm.sh -y --mode vm1 --disk "${LOOP_DEV}" --allow-multipass-ssh --infra-pubkey "${HOST_PUBKEY}"
+        else
+            bash /home/ubuntu/bootstrap-vm.sh -y --mode vm1 --disk "${LOOP_DEV}" --allow-multipass-ssh
+        fi
+EOF
 
     log_info "Đang chạy bootstrap cho 'todo-backup'..."
-    multipass exec todo-backup -- sudo bash /home/ubuntu/bootstrap-vm.sh --mode vm2
+    # shellcheck disable=SC2016
+    multipass exec todo-backup -- sudo bash -s -- "${host_pubkey}" "${user_password}" <<'EOF'
+        HOST_PUBKEY="${1:-}"
+        export TASKOPS_USER_PASSWORD="${2:-}"
+        if [ -n "${HOST_PUBKEY}" ]; then
+            bash /home/ubuntu/bootstrap-vm.sh -y --mode vm2 --allow-multipass-ssh --infra-pubkey "${HOST_PUBKEY}"
+        else
+            bash /home/ubuntu/bootstrap-vm.sh -y --mode vm2 --allow-multipass-ssh
+        fi
+EOF
+
+    log_info "Đang đồng bộ mã nguồn TaskOps vào /srv/taskops-repo trên 'todo-primary' (infra:root 0755)..."
+    local repo_root
+    repo_root="$(cd "${SCRIPT_DIR}/.." && pwd)"
+    multipass exec todo-primary -- sudo install -d -o infra -g root -m 0755 /srv/taskops-repo
+    tar -czf - -C "${repo_root}" --exclude='app/node_modules' --exclude='.git' . \
+        | multipass exec todo-primary -- sudo tar -xzf - -C /srv/taskops-repo
+    multipass exec todo-primary -- sudo bash -c '
+        chown -R infra:root /srv/taskops-repo
+        chmod -R u=rwX,go=rX /srv/taskops-repo
+        if [ -f /srv/taskops-repo/security/sudoers/taskops-roles ]; then
+            install -o root -g root -m 0440 /srv/taskops-repo/security/sudoers/taskops-roles /etc/sudoers.d/taskops-roles
+        fi
+    '
 
     log_success "Hoàn tất khởi tạo cả 2 VM không cần UI! Kiểm tra kết quả trên todo-primary:"
     multipass exec todo-primary -- sudo bash /home/ubuntu/verify-group-a.sh || true

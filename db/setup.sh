@@ -13,4 +13,4 @@ if [[ -z "${TASKOPS_APP_PASSWORD:-}" ]]; then
 fi
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-exec psql --set=ON_ERROR_STOP=1 --dbname="${PGDATABASE:-postgres}" --file="$script_dir/setup.sql"
+exec psql --set=ON_ERROR_STOP=1 --set="app_password=$TASKOPS_APP_PASSWORD" --dbname="${PGDATABASE:-postgres}" --file="$script_dir/setup.sql"
